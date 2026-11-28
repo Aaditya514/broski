@@ -59,16 +59,22 @@ def list_input_devices() -> list[dict[str, Any]]:
     return input_devs
 
 
-def find_default_or_headset_device() -> tuple[int | None, str]:
-    """Find the best input device, prioritizing connected Bluetooth headsets on working APIs."""
+def auto_select_device(requested_idx: int | None = None) -> tuple[int, str]:
+    """Select the active audio input device, prioritizing connected headsets or requested index."""
     devices = list_input_devices()
     if not devices:
-        return None, "Default Audio Device"
+        return 0, "Default Audio Device"
 
-    # Priority 1: Connected headset on non-WDM-KS APIs (WASAPI / DirectSound / MME)
+    # 1. If user explicitly requested an index via CLI or settings, honor it
+    if requested_idx is not None:
+        for dev in devices:
+            if dev["index"] == requested_idx:
+                return dev["index"], dev["name"]
+        return requested_idx, f"Device {requested_idx}"
+
+    # 2. Priority 1: Connected headset on non-WDM-KS APIs (WASAPI / DirectSound / MME)
     for dev in devices:
         if dev.get("is_headset") and not dev.get("is_wdm_ks"):
-            # Verify device can actually be opened before picking it
             try:
                 s = sd.InputStream(
                     device=dev["index"],
@@ -84,18 +90,26 @@ def find_default_or_headset_device() -> tuple[int | None, str]:
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Headset candidate [%d] %s failed to open: %s", dev["index"], dev["name"], exc)
 
-    # Priority 2: System default device (if non-WDM-KS)
+    # 3. Priority 2: System default device (if non-WDM-KS)
     for dev in devices:
         if dev.get("is_default") and not dev.get("is_wdm_ks"):
             return dev["index"], dev["name"]
 
-    # Priority 3: First available non-WDM-KS input device
+    # 4. Priority 3: First available non-WDM-KS input device
     for dev in devices:
         if not dev.get("is_wdm_ks"):
             return dev["index"], dev["name"]
 
     default_dev = next((d for d in devices if d["is_default"]), devices[0])
     return default_dev["index"], default_dev["name"]
+
+
+def find_default_or_headset_device() -> tuple[int | None, str]:
+    """Find the best input device, prioritizing connected Bluetooth headsets on working APIs."""
+    devices = list_input_devices()
+    if not devices:
+        return None, "Default Audio Device"
+    return auto_select_device(None)
 
 
 def resample_audio(audio: np.ndarray, orig_sr: int, target_sr: int = 16000) -> np.ndarray:

@@ -1,0 +1,70 @@
+"""Main desktop entry point for broski AI voice assistant.
+
+Launches the unified full-duplex conversational voice assistant with PySide6
+floating translucent HUD pill and system tray control menu.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from PySide6.QtWidgets import QApplication
+
+from broski.config import get_settings
+from broski.ui.app import BroskiApplication
+
+
+def main() -> None:
+    """Launch the broski desktop voice assistant."""
+    parser = argparse.ArgumentParser(
+        prog="broski",
+        description="broski — Personal Windows AI Voice Assistant with PySide6 HUD & Tray",
+    )
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="Run in terminal CLI mode without PySide6 graphical HUD or tray.",
+    )
+    parser.add_argument(
+        "--dictation",
+        action="store_true",
+        help="Start directly in continuous dictation mode (injecting speech into active window).",
+    )
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=None,
+        help="Custom wake word sensitivity threshold (0.0 to 1.0).",
+    )
+    args = parser.parse_args()
+
+    if args.headless:
+        from broski.audio.cli import talk_main
+
+        talk_main()
+        return
+
+    # Start PySide6 Desktop Application
+    settings = get_settings()
+    if args.threshold is not None:
+        settings.audio.wake_word_threshold = args.threshold
+
+    qapp = QApplication.instance()
+    if qapp is None:
+        qapp = QApplication(sys.argv)
+    qapp.setQuitOnLastWindowClosed(False)  # Keep running in system tray
+
+    broski_app = BroskiApplication(settings=settings)
+    if args.dictation:
+        broski_app.dictation_mode = True
+
+    broski_app.setup_ui()
+    broski_app.setup_voice_pipeline()
+    broski_app.start()
+
+    sys.exit(qapp.exec())
+
+
+if __name__ == "__main__":
+    main()
