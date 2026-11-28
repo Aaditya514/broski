@@ -15,7 +15,7 @@ import numpy as np
 import sounddevice as sd
 
 from broski.audio.barge_in import BargeInMode
-from broski.audio.capture import list_input_devices
+from broski.audio.capture import auto_select_device, list_input_devices
 from broski.audio.pipeline import AudioPipelineCoordinator, PipelineState
 from broski.audio.player import (
     AudioPlayer,
@@ -102,49 +102,6 @@ def probe_device_activity(idx: int, duration_sec: float = 0.15) -> float:
         return float(np.std(rec))
     except (sd.PortAudioError, ValueError, OSError):
         return 0.0
-
-
-def auto_select_device(requested_idx: int | None = None) -> tuple[int, str]:
-    """Select the active device, prioritizing OnePlus Nord Buds 3 or connected headsets."""
-    devices = list_input_devices()
-    if not devices:
-        return 0, "Default Audio Device"
-
-    # 1. If user explicitly requested an index via CLI, honor it
-    if requested_idx is not None:
-        for dev in devices:
-            if dev["index"] == requested_idx:
-                return dev["index"], dev["name"]
-        return requested_idx, f"Device {requested_idx}"
-
-    # 2. Priority 1: Connected active Bluetooth headset (excluding raw WDM-KS)
-    for dev in devices:
-        if dev.get("is_headset") and not dev.get("is_wdm_ks"):
-            try:
-                s = sd.InputStream(
-                    device=dev["index"],
-                    channels=1,
-                    samplerate=int(dev.get("default_samplerate", 16000)),
-                    dtype="int16",
-                )
-                s.start()
-                s.stop()
-                s.close()
-                print(
-                    f"\n[🎧 Headset Detected] Automatically selecting: Device [{dev['index']}] ({dev['name']})"
-                )
-                return dev["index"], dev["name"]
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("Candidate headset device [%d] test open failed: %s", dev["index"], exc)
-
-    # 3. Priority 2: System default input device (non-WDM-KS)
-    default_dev = next((d for d in devices if d.get("is_default") and not d.get("is_wdm_ks")), None)
-    if default_dev is not None:
-        return default_dev["index"], default_dev["name"]
-
-    # 4. Priority 3: Fall back to first available non-WDM-KS input device
-    first_valid = next((d for d in devices if not d.get("is_wdm_ks")), devices[0])
-    return first_valid["index"], first_valid["name"]
 
 
 def main() -> None:
