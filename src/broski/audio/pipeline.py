@@ -5,6 +5,7 @@ Microphone Stream -> Circular Ring Buffer -> Wake Word -> Silero VAD -> Whisper 
 """
 
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -22,6 +23,12 @@ from broski.audio.wakeword import WakeWordDetector
 from broski.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+
+# Matches spoken wake words/phrases and optional immediate command: "Hey broski open obsidian" -> "open obsidian"
+WAKE_WORD_REGEX = re.compile(
+    r"^\s*(?:hey\s+broski|hey\s+bro|yo\s+broski|okay\s+broski|ok\s+broski|broski|hey\s+jarvis|jarvis)\b[,!.\s]*(.*)$",
+    re.IGNORECASE,
+)
 
 
 class PipelineState(str, Enum):
@@ -201,7 +208,7 @@ class AudioPipelineCoordinator:
             current_state = self.state
 
             # ------------------------------------------------------------------
-            # 1. IDLE STATE: Passively monitor for wake word
+            # 1. IDLE STATE: Passively monitor for acoustic or spoken wake word
             # ------------------------------------------------------------------
             if current_state == PipelineState.IDLE:
                 if self._dictation_mode:
@@ -213,17 +220,20 @@ class AudioPipelineCoordinator:
                     time.sleep(0.01)
                     continue
 
-                # Read audio chunk for wake word
+                # Read audio chunk for sensory monitoring
                 chunk = self.ring_buffer.read_samples(wakeword_chunk_size)
-                score, is_triggered = self.wakeword.predict(chunk)
 
+                # 1. Update live audio VU meter in HUD
                 if self.on_audio_level and len(chunk) > 0:
                     rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
+                    norm = min(max(rms / 1500.0, 0.0), 1.0)
                     try:
-                        self.on_audio_level(rms, score)
+                        self.on_audio_level(rms, norm)
                     except (TypeError, ValueError, RuntimeError, OSError):
                         pass
 
+                # 2. Check openWakeWord acoustic model (instant trigger for models like hey_jarvis)
+                score, is_triggered = self.wakeword.predict(chunk)
                 if is_triggered:
                     self._set_state(PipelineState.LISTENING)
                     silence_after_wake = 0
@@ -235,6 +245,60 @@ class AudioPipelineCoordinator:
                             self.on_wake_word(score)
                         except (TypeError, ValueError, RuntimeError, OSError) as exc:
                             logger.error("Error in on_wake_word callback: %s", exc)
+                    continue
+
+                # 3. Check Silero VAD for natural speech wake triggers ("Hey Broski", "Broski", "Yo Broski")
+                finished_segment = None
+                for i in range(0, len(chunk), vad_chunk_size):
+                    sub = chunk[i : i + vad_chunk_size]
+                    if len(sub) == vad_chunk_size:
+                        res = self.vad.process_chunk(sub)
+                        if isinstance(res, tuple) and len(res) == 3 and res[2] is not None:
+                            finished_segment = res[2]
+                            break
+                if finished_segment is not None:
+                    transcript = ""
+                    try:
+                        transcript = self.transcriber.transcribe(finished_segment)
+                    except (TypeError, ValueError, RuntimeError, OSError) as exc:
+                        logger.debug("Transcription error in IDLE: %s", exc)
+
+                    if transcript:
+                        logger.info("Speech detected in IDLE: '%s'", transcript)
+                        m = WAKE_WORD_REGEX.match(transcript)
+                        if m:
+                            logger.info("Wake word matched via speech: '%s'", transcript)
+                            if self.on_wake_word:
+                                try:
+                                    self.on_wake_word(1.0)
+                                except (TypeError, ValueError, RuntimeError, OSError):
+                                    pass
+
+                            cmd = m.group(1).strip()
+                            if cmd:
+                                # User spoke command directly in one breath: "Hey broski open obsidian"
+                                self._set_state(PipelineState.PROCESSING)
+                                if self.on_speech_end:
+                                    try:
+                                        self.on_speech_end()
+                                    except (TypeError, ValueError, RuntimeError, OSError):
+                                        pass
+                                if self.on_transcript:
+                                    try:
+                                        self.on_transcript(cmd)
+                                    except (TypeError, ValueError, RuntimeError, OSError):
+                                        pass
+
+                                if self.player is not None and self.player.is_playing:
+                                    self._set_state(PipelineState.SPEAKING)
+                                else:
+                                    self._set_state(PipelineState.IDLE)
+                            else:
+                                # User just said "Hey broski", transition to LISTENING
+                                self._set_state(PipelineState.LISTENING)
+                                silence_after_wake = 0
+                                was_speaking = False
+                    self.vad.reset()
 
             # ------------------------------------------------------------------
             # 2. LISTENING STATE: Actively segment speech via Silero VAD

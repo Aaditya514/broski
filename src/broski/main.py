@@ -37,6 +37,18 @@ def main() -> None:
         default=None,
         help="Custom wake word sensitivity threshold (0.0 to 1.0).",
     )
+    parser.add_argument(
+        "--input-device",
+        type=int,
+        default=None,
+        help="Input microphone audio device index (overrides automatic selection).",
+    )
+    parser.add_argument(
+        "--output-device",
+        type=int,
+        default=None,
+        help="Output speaker/earbud audio device index (overrides automatic selection).",
+    )
     args = parser.parse_args()
 
     if args.headless:
@@ -49,6 +61,10 @@ def main() -> None:
     settings = get_settings()
     if args.threshold is not None:
         settings.audio.wake_word_threshold = args.threshold
+    if args.input_device is not None:
+        settings.audio.input_device_index = args.input_device
+    if args.output_device is not None:
+        settings.audio.output_device_index = args.output_device
 
     qapp = QApplication.instance()
     if qapp is None:
@@ -62,6 +78,20 @@ def main() -> None:
     broski_app.setup_ui()
     broski_app.setup_voice_pipeline()
     broski_app.start()
+
+    in_idx = settings.audio.input_device_index
+    out_idx = settings.audio.output_device_index
+    print("\n" + "=" * 65)
+    print("  broski 🗣️ — Desktop AI Voice Assistant & Floating HUD")
+    print("=" * 65)
+    print(f"  🎤 Microphone:   [{in_idx}] (Active)")
+    print(f"  🎧 Output:       [{out_idx}] (Active)")
+    print("  🎯 Wake Words:   'Hey Broski', 'Broski', 'Hey Jarvis'")
+    print("  💡 Quick Speak:  Say 'Hey Broski open Obsidian' all in one breath!")
+    print("=" * 65)
+    print("  ✓ Floating translucent HUD pill active at bottom of screen.")
+    print("  ✓ System tray control icon active.\n")
+    sys.stdout.flush()
 
     sys.exit(qapp.exec())
 

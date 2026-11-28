@@ -60,7 +60,7 @@ def list_input_devices() -> list[dict[str, Any]]:
 
 
 def auto_select_device(requested_idx: int | None = None) -> tuple[int, str]:
-    """Select the active audio input device, prioritizing connected headsets or requested index."""
+    """Select the active audio input device, prioritizing requested index or system default."""
     devices = list_input_devices()
     if not devices:
         return 0, "Default Audio Device"
@@ -72,7 +72,12 @@ def auto_select_device(requested_idx: int | None = None) -> tuple[int, str]:
                 return dev["index"], dev["name"]
         return requested_idx, f"Device {requested_idx}"
 
-    # 2. Priority 1: Connected headset on non-WDM-KS APIs (WASAPI / DirectSound / MME)
+    # 2. Priority 1: System default recording device (if non-WDM-KS)
+    for dev in devices:
+        if dev.get("is_default") and not dev.get("is_wdm_ks"):
+            return dev["index"], dev["name"]
+
+    # 3. Priority 2: Connected active headset on non-WDM-KS APIs (WASAPI / DirectSound / MME)
     for dev in devices:
         if dev.get("is_headset") and not dev.get("is_wdm_ks"):
             try:
@@ -89,11 +94,6 @@ def auto_select_device(requested_idx: int | None = None) -> tuple[int, str]:
                 return dev["index"], dev["name"]
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Headset candidate [%d] %s failed to open: %s", dev["index"], dev["name"], exc)
-
-    # 3. Priority 2: System default device (if non-WDM-KS)
-    for dev in devices:
-        if dev.get("is_default") and not dev.get("is_wdm_ks"):
-            return dev["index"], dev["name"]
 
     # 4. Priority 3: First available non-WDM-KS input device
     for dev in devices:

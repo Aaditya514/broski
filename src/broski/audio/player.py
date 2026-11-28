@@ -80,16 +80,16 @@ def find_default_or_headset_output_device(
             if dev["index"] == preferred_index:
                 return dev["index"], dev["name"]
 
-    # Priority 1: Connected headset/headphones that is NOT hands-free or raw WDM-KS
-    for dev in devices:
-        if dev.get("is_headset") and not dev.get("is_wdm_ks"):
-            logger.info("Found output headset: [%d] %s", dev["index"], dev["name"])
-            return dev["index"], dev["name"]
-
-    # Priority 2: System default output device
+    # Priority 1: System default output device
     for dev in devices:
         if dev.get("is_default") and not dev.get("is_wdm_ks"):
             logger.info("Found system default output device: [%d] %s", dev["index"], dev["name"])
+            return dev["index"], dev["name"]
+
+    # Priority 2: Connected headset/headphones that is NOT hands-free or raw WDM-KS
+    for dev in devices:
+        if dev.get("is_headset") and not dev.get("is_wdm_ks"):
+            logger.info("Found output headset: [%d] %s", dev["index"], dev["name"])
             return dev["index"], dev["name"]
 
     # Priority 3: First available non-WDM-KS output device
